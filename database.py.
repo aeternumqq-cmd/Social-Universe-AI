@@ -1,0 +1,172 @@
+import asyncio
+from datetime import datetime, timezone
+
+from supabase import create_client
+from config import SUPABASE_URL, SUPABASE_KEY
+
+
+# Подключение к Supabase
+supabase = create_client(
+    SUPABASE_URL,
+    SUPABASE_KEY
+)
+
+
+# -------------------------
+# ПРЕДУПРЕЖДЕНИЯ
+# -------------------------
+
+def _add_warning(guild_id, user_id, moderator_id, reason):
+    return supabase.table("warnings").insert({
+        "guild_id": str(guild_id),
+        "user_id": str(user_id),
+        "moderator_id": str(moderator_id),
+        "reason": reason,
+        "active": True
+    }).execute().data
+
+
+async def add_warning(guild_id, user_id, moderator_id, reason):
+    return await asyncio.to_thread(
+        _add_warning,
+        guild_id, user_id, moderator_id, reason
+    )
+
+
+def _get_warnings(guild_id, user_id):
+    return supabase.table("warnings").select("*").eq(
+        "guild_id", str(guild_id)
+    ).eq(
+        "user_id", str(user_id)
+    ).eq(
+        "active", True
+    ).order(
+        "created_at", desc=True
+    ).execute().data
+
+
+async def get_warnings(guild_id, user_id):
+    return await asyncio.to_thread(
+        _get_warnings, guild_id, user_id
+    )
+
+
+def _remove_warning(guild_id, warning_id):
+    return supabase.table("warnings").update({
+        "active": False
+    }).eq(
+        "guild_id", str(guild_id)
+    ).eq(
+        "id", warning_id
+    ).eq(
+        "active", True
+    ).execute().data
+
+
+async def remove_warning(guild_id, warning_id):
+    return await asyncio.to_thread(
+        _remove_warning, guild_id, warning_id
+    )
+
+
+# -------------------------
+# МУТЫ
+# -------------------------
+
+def _add_mute(
+    guild_id,
+    user_id,
+    moderator_id,
+    reason,
+    expires_at
+):
+    return supabase.table("mutes").insert({
+        "guild_id": str(guild_id),
+        "user_id": str(user_id),
+        "moderator_id": str(moderator_id),
+        "reason": reason,
+        "expires_at": expires_at,
+        "active": True
+    }).execute().data
+
+
+async def add_mute(
+    guild_id,
+    user_id,
+    moderator_id,
+    reason,
+    expires_at
+):
+    return await asyncio.to_thread(
+        _add_mute,
+        guild_id, user_id, moderator_id, reason, expires_at
+    )
+
+
+def _end_mute(guild_id, user_id):
+    return supabase.table("mutes").update({
+        "active": False
+    }).eq(
+        "guild_id", str(guild_id)
+    ).eq(
+        "user_id", str(user_id)
+    ).eq(
+        "active", True
+    ).execute().data
+
+
+async def end_mute(guild_id, user_id):
+    return await asyncio.to_thread(
+        _end_mute, guild_id, user_id
+    )
+
+
+# -------------------------
+# ЖУРНАЛ МОДЕРАЦИИ
+# -------------------------
+
+def _add_modlog(
+    guild_id,
+    moderator_id,
+    target_user_id,
+    action,
+    reason
+):
+    return supabase.table("moderation_logs").insert({
+        "guild_id": str(guild_id),
+        "moderator_id": str(moderator_id),
+        "target_user_id": str(target_user_id),
+        "action": action,
+        "reason": reason
+    }).execute().data
+
+
+async def add_modlog(
+    guild_id,
+    moderator_id,
+    target_user_id,
+    action,
+    reason=None
+):
+    return await asyncio.to_thread(
+        _add_modlog,
+        guild_id,
+        moderator_id,
+        target_user_id,
+        action,
+        reason
+    )
+
+
+def _get_modlogs(guild_id, limit=20):
+    return supabase.table("moderation_logs").select("*").eq(
+        "guild_id", str(guild_id)
+    ).order(
+        "created_at", desc=True
+    ).limit(limit).execute().data
+
+
+async def get_modlogs(guild_id, limit=20):
+    return await asyncio.to_thread(
+        _get_modlogs, guild_id, limit
+    )
