@@ -1,4 +1,6 @@
 import discord
+import traceback
+
 from discord.ext import commands, tasks
 from discord import app_commands
 
@@ -31,16 +33,32 @@ intents = discord.Intents.default()
 intents.members = True
 
 
+# ==========================================
+# BOT
+# ==========================================
+
 class SocialUniverseBot(commands.Bot):
+
     async def setup_hook(self):
-        print("=" * 40)
+        print("=" * 50)
         print("ЗАПУСК SOCIAL UNIVERSE BOT")
-        print("=" * 40)
+        print("=" * 50)
 
         print(f"Локальных команд: {len(self.tree.get_commands())}")
 
+        # Проверка доступности Supabase
+        print("[STARTUP] Проверка таблицы role_levels...")
+
+        try:
+            await database.check_role_levels_table()
+        except Exception:
+            print("[STARTUP] Ошибка проверки Supabase:")
+            traceback.print_exc()
+
+        # Синхронизация Slash-команд
         try:
             synced = await self.tree.sync()
+
             print(f"Синхронизировано команд: {len(synced)}")
 
             for command in synced:
@@ -51,6 +69,7 @@ class SocialUniverseBot(commands.Bot):
                 f"Ошибка синхронизации: "
                 f"{type(error).__name__}: {error}"
             )
+            traceback.print_exc()
             raise
 
 
@@ -92,7 +111,7 @@ def is_server_owner(interaction):
 # СИСТЕМА УРОВНЕЙ ДОСТУПА
 # ==========================================
 
-async def get_member_level(member: discord.Member) -> int:
+async def get_member_level(member: discord.Member):
 
     if member.id == member.guild.owner_id:
         return 10
@@ -293,11 +312,9 @@ async def on_member_join(member: discord.Member):
             f"{type(error).__name__}: {error}"
         )
 
-    except Exception as error:
-        print(
-            f"[JOIN CRITICAL ERROR] "
-            f"{type(error).__name__}: {error}"
-        )
+    except Exception:
+        print("[JOIN CRITICAL ERROR]")
+        traceback.print_exc()
 
 
 # ==========================================
@@ -356,13 +373,13 @@ async def check_expired_bans():
                     f"Временный бан {user_id} завершён."
                 )
 
-            except Exception as error:
-                print(
-                    f"Ошибка обработки временного бана: {error}"
-                )
+            except Exception:
+                print("[AUTO UNBAN ERROR]")
+                traceback.print_exc()
 
-    except Exception as error:
-        print(f"Ошибка проверки банов: {error}")
+    except Exception:
+        print("[EXPIRED BANS CHECK ERROR]")
+        traceback.print_exc()
 
 
 @check_expired_bans.before_loop
@@ -380,14 +397,14 @@ async def on_ready():
     if not check_expired_bans.is_running():
         check_expired_bans.start()
 
-    print("=" * 40)
+    print("=" * 50)
     print("SOCIAL UNIVERSE BOT ЗАПУЩЕН")
     print(f"Имя: {bot.user}")
     print(f"ID: {bot.user.id}")
     print(f"Серверов: {len(bot.guilds)}")
     print("Автовыдача Member активна.")
     print("Автоматическая проверка банов активна.")
-    print("=" * 40)
+    print("=" * 50)
 
 
 # ==========================================
@@ -486,8 +503,9 @@ async def warn(
 
         await interaction.followup.send(embed=embed)
 
-    except Exception as error:
-        print(f"Ошибка warn: {error}")
+    except Exception:
+        print("[WARN ERROR]")
+        traceback.print_exc()
 
         await safe_reply(
             interaction,
@@ -567,8 +585,9 @@ async def ban(
                 reason=reason
             )
 
-        except Exception as database_error:
-            print(f"Ошибка Supabase: {database_error}")
+        except Exception:
+            print("[BAN SUPABASE ERROR]")
+            traceback.print_exc()
 
             await interaction.followup.send(
                 "Бан применён в Discord, но не сохранён "
@@ -620,14 +639,16 @@ async def ban(
 
     except discord.HTTPException as error:
         print(f"Ошибка Discord API: {error}")
+        traceback.print_exc()
 
         await interaction.followup.send(
             "Не удалось заблокировать участника.",
             ephemeral=True
         )
 
-    except Exception as error:
-        print(f"Ошибка ban: {error}")
+    except Exception:
+        print("[BAN ERROR]")
+        traceback.print_exc()
 
         await interaction.followup.send(
             "Произошла неизвестная ошибка.",
@@ -726,8 +747,9 @@ async def unban(
             ephemeral=True
         )
 
-    except Exception as error:
-        print(f"Ошибка unban: {error}")
+    except Exception:
+        print("[UNBAN ERROR]")
+        traceback.print_exc()
 
         await interaction.followup.send(
             "Не удалось выполнить разблокировку.",
@@ -778,24 +800,25 @@ async def setlevel(
         )
         return
 
-    try:
-        # Подтверждаем получение команды Discord
-        await interaction.response.defer(ephemeral=True)
+    await interaction.response.defer(ephemeral=True)
 
-        # Сохраняем уровень в Supabase
+    try:
+        print("\n" + "=" * 60)
+        print("[SETLEVEL] Команда получена")
+        print(f"Сервер ID: {interaction.guild.id}")
+        print(f"Роль: {role.name}")
+        print(f"Роль ID: {role.id}")
+        print(f"Уровень: {level}")
+        print("=" * 60)
+
         result = await database.set_role_level(
             interaction.guild.id,
             role.id,
             level
         )
 
-        print(
-            "[SETLEVEL SUCCESS] "
-            f"Сервер: {interaction.guild.id} | "
-            f"Роль: {role.id} | "
-            f"Уровень: {level} | "
-            f"Результат: {result}"
-        )
+        print("[SETLEVEL SUCCESS] Уровень сохранён в Supabase.")
+        print(f"[SETLEVEL RESULT] {result}")
 
         await interaction.followup.send(
             f"✅ Роли {role.mention} назначен уровень **{level}**.\n"
@@ -804,28 +827,25 @@ async def setlevel(
         )
 
     except Exception as error:
-
-        error_type = type(error).__name__
-
-        error_message = getattr(error, "message", None)
-        error_code = getattr(error, "code", None)
-        error_details = getattr(error, "details", None)
-        error_hint = getattr(error, "hint", None)
-
-        print("=" * 50)
+        print("\n" + "=" * 60)
         print("[SETLEVEL DATABASE ERROR]")
-        print(f"Тип: {error_type}")
-        print(f"Сообщение: {error_message or str(error)}")
-        print(f"Код: {error_code}")
-        print(f"Подробности: {error_details}")
-        print(f"Подсказка: {error_hint}")
-        print("=" * 50)
+        print(f"Тип: {type(error).__name__}")
+        print(f"Сообщение: {str(error)}")
 
-        await safe_reply(
-            interaction,
-            "❌ Не удалось сохранить уровень роли в Supabase.\n"
-            f"Тип ошибки: `{error_type}`.\n"
-            "Подробности записаны в GitHub Actions."
+        for attribute in ("message", "code", "details", "hint"):
+            print(
+                f"{attribute}: "
+                f"{getattr(error, attribute, None)}"
+            )
+
+        print("[SETLEVEL TRACEBACK]")
+        traceback.print_exc()
+        print("=" * 60 + "\n")
+
+        await interaction.followup.send(
+            "❌ Не удалось сохранить уровень роли.\n"
+            "Подробная ошибка записана в GitHub Actions.",
+            ephemeral=True
         )
 
 
@@ -863,8 +883,9 @@ async def removelevel(
             ephemeral=True
         )
 
-    except Exception as error:
-        print(f"Ошибка removelevel: {error}")
+    except Exception:
+        print("[REMOVELEVEL ERROR]")
+        traceback.print_exc()
 
         await safe_reply(
             interaction,
@@ -925,8 +946,9 @@ async def setcommandlevel(
             ephemeral=True
         )
 
-    except Exception as error:
-        print(f"Ошибка setcommandlevel: {error}")
+    except Exception:
+        print("[SETCOMMANDLEVEL ERROR]")
+        traceback.print_exc()
 
         await safe_reply(
             interaction,
@@ -947,6 +969,12 @@ async def on_app_command_error(
     print(
         f"Ошибка Slash-команды: "
         f"{type(error).__name__}: {error}"
+    )
+
+    traceback.print_exception(
+        type(error),
+        error,
+        error.__traceback__
     )
 
     if isinstance(error, app_commands.CheckFailure):
