@@ -1,4 +1,3 @@
-
 name: Social Universe Bot
 
 on:
@@ -12,14 +11,28 @@ jobs:
   run-bot:
     runs-on: ubuntu-latest
     timeout-minutes: 360
+
     env:
       DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-      SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }} 
+      SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
 
     steps:
       - name: Download bot code
         uses: actions/checkout@v4
+
+      - name: Check project files
+        run: |
+          echo "Current directory:"
+          pwd
+          echo "Project files:"
+          ls -la
+          echo "Checking required files:"
+          test -f bot.py
+          test -f config.py
+          test -f database.py
+          test -f requirements.txt
+          echo "All required files found!"
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -29,7 +42,9 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Check database import
+        run: |
+          python -c "import database; print('Database imported successfully!')"
+
       - name: Start Discord bot
-        env:
-          DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
         run: python bot.py
