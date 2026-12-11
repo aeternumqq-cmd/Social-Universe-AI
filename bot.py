@@ -8,9 +8,9 @@ from config import TOKEN
 import database
 
 
-# ==================================
-# НАСТРОЙКИ
-# ==================================
+# ==========================================
+# НАСТРОЙКИ БОТА
+# ==========================================
 
 intents = discord.Intents.default()
 intents.members = True
@@ -31,11 +31,12 @@ bot = SocialUniverseBot(
 )
 
 
-# ==================================
-# СИСТЕМА УРОВНЕЙ
-# ==================================
+# ==========================================
+# СИСТЕМА УРОВНЕЙ ДОСТУПА
+# ==========================================
 
 async def get_member_level(member: discord.Member) -> int:
+
     if member.id == member.guild.owner_id:
         return 10
 
@@ -53,6 +54,7 @@ async def get_member_level(member: discord.Member) -> int:
 
 
 def has_access(command_name: str, default_level: int = 2):
+
     async def predicate(interaction: discord.Interaction):
 
         if interaction.guild is None:
@@ -90,36 +92,42 @@ def has_access(command_name: str, default_level: int = 2):
     return app_commands.check(predicate)
 
 
-# ==================================
-# ОБЩАЯ ПРОВЕРКА ПРАВ
-# ==================================
+# ==========================================
+# ПРОВЕРКА ПРАВ МОДЕРАТОРА И БОТА
+# ==========================================
 
 async def check_moderation_permissions(
     interaction: discord.Interaction,
     member: discord.Member
 ):
-    moderator = interaction.user
+
     guild = interaction.guild
+    moderator = interaction.user
+    bot_member = guild.me
 
     if not isinstance(moderator, discord.Member):
         return "Не удалось определить модератора."
 
     if not moderator.guild_permissions.ban_members:
-        return "У тебя нет Discord-права Ban Members."
+        return "У тебя нет права Ban Members."
 
-    bot_member = guild.me
+    if bot_member is None:
+        return "Не удалось определить бота на сервере."
 
-    if bot_member is None or not bot_member.guild_permissions.ban_members:
-        return "У бота нет Discord-права Ban Members."
+    if not bot_member.guild_permissions.ban_members:
+        return "У бота нет права Ban Members."
+
+    if member.bot:
+        return "Нельзя применить это наказание к боту."
 
     if member.id == moderator.id:
-        return "Нельзя применить наказание к самому себе."
+        return "Нельзя наказать самого себя."
 
     if member.id == guild.owner_id:
         return "Нельзя наказать владельца сервера."
 
-    if member.bot:
-        return "Нельзя наказать бота."
+    if member.id == bot.user.id:
+        return "Бот не может наказать самого себя."
 
     moderator_level = await get_member_level(moderator)
     target_level = await get_member_level(member)
@@ -133,28 +141,29 @@ async def check_moderation_permissions(
     if member.top_role >= bot_member.top_role:
         return "Роль участника выше или равна роли бота."
 
-    if member.id == bot_member.id:
-        return "Бот не может наказать самого себя."
-
     return None
 
 
-# ==================================
-# АВТОМАТИЧЕСКОЕ СНЯТИЕ БАНОВ
-# ==================================
+# ==========================================
+# АВТОМАТИЧЕСКОЕ СНЯТИЕ ВРЕМЕННЫХ БАНОВ
+# ==========================================
 
 @tasks.loop(minutes=1)
 async def check_expired_bans():
+
     try:
         expired_bans = await database.get_expired_bans()
 
-        for ban in expired_bans:
-            guild = bot.get_guild(int(ban["guild_id"]))
+        for ban_record in expired_bans:
+
+            guild = bot.get_guild(
+                int(ban_record["guild_id"])
+            )
 
             if guild is None:
                 continue
 
-            user_id = int(ban["user_id"])
+            user_id = int(ban_record["user_id"])
 
             try:
                 await guild.unban(
@@ -169,7 +178,7 @@ async def check_expired_bans():
 
             except discord.Forbidden:
                 print(
-                    f"Нет прав для разбана пользователя {user_id}."
+                    f"Нет прав для разбана {user_id}."
                 )
                 continue
 
@@ -187,16 +196,16 @@ async def check_expired_bans():
             )
 
             print(
-                f"Временный бан пользователя {user_id} завершён."
+                f"Временный бан {user_id} завершён."
             )
 
     except Exception as error:
         print(f"Ошибка проверки банов: {error}")
 
 
-# ==================================
-# ЗАПУСК БОТА
-# ==================================
+# ==========================================
+# ЗАПУСК
+# ==========================================
 
 @bot.event
 async def on_ready():
@@ -213,9 +222,9 @@ async def on_ready():
     print("--------------------------------")
 
 
-# ==================================
-# КОМАНДА WARN
-# ==================================
+# ==========================================
+# WARN — ПРЕДУПРЕЖДЕНИЕ
+# ==========================================
 
 @bot.tree.command(
     name="warn",
@@ -232,6 +241,7 @@ async def warn(
     member: discord.Member,
     reason: str
 ):
+
     moderator = interaction.user
 
     if member.bot:
@@ -243,14 +253,14 @@ async def warn(
 
     if member.id == moderator.id:
         await interaction.response.send_message(
-            "Нельзя выдать предупреждение самому себе.",
+            "Нельзя предупредить самого себя.",
             ephemeral=True
         )
         return
 
     if member.id == interaction.guild.owner_id:
         await interaction.response.send_message(
-            "Нельзя выдать предупреждение владельцу сервера.",
+            "Нельзя предупредить владельца сервера.",
             ephemeral=True
         )
         return
@@ -261,8 +271,7 @@ async def warn(
 
         if target_level >= moderator_level:
             await interaction.response.send_message(
-                "Нельзя выдать предупреждение участнику "
-                "с равным или более высоким уровнем доступа.",
+                "Недостаточно прав для наказания этого участника.",
                 ephemeral=True
             )
             return
@@ -307,10 +316,6 @@ async def warn(
             inline=False
         )
 
-        embed.set_footer(
-            text="Social Universe Moderation"
-        )
-
         await interaction.followup.send(embed=embed)
 
     except Exception as error:
@@ -322,29 +327,9 @@ async def warn(
         )
 
 
-@warn.error
-async def warn_error(interaction, error):
-    message = (
-        str(error)
-        if isinstance(error, app_commands.CheckFailure)
-        else "Произошла ошибка при выполнении команды."
-    )
-
-    if interaction.response.is_done():
-        await interaction.followup.send(
-            message,
-            ephemeral=True
-        )
-    else:
-        await interaction.response.send_message(
-            message,
-            ephemeral=True
-        )
-
-
-# ==================================
-# КОМАНДА BAN
-# ==================================
+# ==========================================
+# BAN — БЛОКИРОВКА
+# ==========================================
 
 @bot.tree.command(
     name="ban",
@@ -363,6 +348,7 @@ async def ban(
     duration_minutes: app_commands.Range[int, 0, 525600],
     reason: str
 ):
+
     await interaction.response.defer(ephemeral=True)
 
     try:
@@ -414,14 +400,11 @@ async def ban(
             )
 
         except Exception as database_error:
-            print(
-                f"Ошибка сохранения бана в Supabase: {database_error}"
-            )
+            print(f"Ошибка Supabase: {database_error}")
 
             await interaction.followup.send(
-                "Участник заблокирован в Discord, "
-                "но не удалось сохранить запись в Supabase. "
-                "Проверь базу данных и срок бана вручную.",
+                "Бан применён в Discord, но не сохранён "
+                "в базе данных. Проверь Supabase.",
                 ephemeral=True
             )
             return
@@ -433,7 +416,7 @@ async def ban(
 
         embed.add_field(
             name="Участник",
-            value=f"{member} (`{member.id}`)",
+            value=f"{member} ({member.id})",
             inline=False
         )
 
@@ -459,15 +442,11 @@ async def ban(
             inline=False
         )
 
-        await interaction.followup.send(
-            embed=embed,
-            ephemeral=True
-        )
+        await interaction.followup.send(embed=embed)
 
     except discord.Forbidden:
         await interaction.followup.send(
-            "Discord отказал в блокировке. "
-            "Проверь права и иерархию ролей бота.",
+            "Discord отказал в блокировке. Проверь права бота.",
             ephemeral=True
         )
 
@@ -488,9 +467,9 @@ async def ban(
         )
 
 
-# ==================================
-# КОМАНДА UNBAN
-# ==================================
+# ==========================================
+# UNBAN — РАЗБЛОКИРОВКА
+# ==========================================
 
 @bot.tree.command(
     name="unban",
@@ -507,6 +486,7 @@ async def unban(
     user_id: str,
     reason: str
 ):
+
     await interaction.response.defer(ephemeral=True)
 
     try:
@@ -519,14 +499,14 @@ async def unban(
 
         if not interaction.user.guild_permissions.ban_members:
             await interaction.followup.send(
-                "У тебя нет Discord-права Ban Members.",
+                "У тебя нет права Ban Members.",
                 ephemeral=True
             )
             return
 
         if not interaction.guild.me.guild_permissions.ban_members:
             await interaction.followup.send(
-                "У бота нет Discord-права Ban Members.",
+                "У бота нет права Ban Members.",
                 ephemeral=True
             )
             return
@@ -552,19 +532,19 @@ async def unban(
         )
 
         await interaction.followup.send(
-            f"Пользователь с ID `{target_id}` разблокирован.",
+            f"Пользователь `{target_id}` разблокирован.",
             ephemeral=True
         )
 
     except discord.NotFound:
         await interaction.followup.send(
-            "Пользователь не найден в списке заблокированных.",
+            "Пользователь не найден среди заблокированных.",
             ephemeral=True
         )
 
     except discord.Forbidden:
         await interaction.followup.send(
-            "У бота недостаточно прав для разблокировки.",
+            "У бота недостаточно прав.",
             ephemeral=True
         )
 
@@ -577,13 +557,202 @@ async def unban(
         )
 
 
-@unban.error
-async def unban_error(interaction, error):
-    message = (
-        str(error)
-        if isinstance(error, app_commands.CheckFailure)
-        else "Произошла ошибка при выполнении команды."
+# ==========================================
+# ПРОВЕРКА ВЛАДЕЛЬЦА СЕРВЕРА
+# ==========================================
+
+def is_server_owner(interaction):
+
+    return (
+        interaction.guild is not None
+        and interaction.user.id == interaction.guild.owner_id
     )
+
+
+# ==========================================
+# SETLEVEL — НАЗНАЧЕНИЕ УРОВНЯ РОЛИ
+# ==========================================
+
+@bot.tree.command(
+    name="setlevel",
+    description="Назначить роли уровень доступа"
+)
+@app_commands.guild_only()
+@app_commands.describe(
+    role="Роль",
+    level="Уровень от 1 до 9"
+)
+async def setlevel(
+    interaction: discord.Interaction,
+    role: discord.Role,
+    level: app_commands.Range[int, 1, 9]
+):
+
+    if not is_server_owner(interaction):
+        await interaction.response.send_message(
+            "Только владелец сервера может управлять уровнями.",
+            ephemeral=True
+        )
+        return
+
+    if role.is_default() or role.managed:
+        await interaction.response.send_message(
+            "Нельзя назначить уровень этой роли.",
+            ephemeral=True
+        )
+        return
+
+    try:
+        await database.set_role_level(
+            interaction.guild.id,
+            role.id,
+            level
+        )
+
+        await interaction.response.send_message(
+            f"Роли {role.mention} назначен уровень {level}.",
+            ephemeral=True
+        )
+
+    except Exception as error:
+        print(f"Ошибка setlevel: {error}")
+
+        await interaction.response.send_message(
+            "Не удалось сохранить уровень.",
+            ephemeral=True
+        )
+
+
+# ==========================================
+# REMOVELEVEL — УДАЛЕНИЕ УРОВНЯ РОЛИ
+# ==========================================
+
+@bot.tree.command(
+    name="removelevel",
+    description="Удалить уровень доступа роли"
+)
+@app_commands.guild_only()
+@app_commands.describe(
+    role="Роль"
+)
+async def removelevel(
+    interaction: discord.Interaction,
+    role: discord.Role
+):
+
+    if not is_server_owner(interaction):
+        await interaction.response.send_message(
+            "Только владелец сервера может управлять уровнями.",
+            ephemeral=True
+        )
+        return
+
+    try:
+        await database.remove_role_level(
+            interaction.guild.id,
+            role.id
+        )
+
+        await interaction.response.send_message(
+            f"Уровень роли {role.mention} удалён. "
+            "Теперь её уровень — 1.",
+            ephemeral=True
+        )
+
+    except Exception as error:
+        print(f"Ошибка removelevel: {error}")
+
+        await interaction.response.send_message(
+            "Не удалось удалить уровень.",
+            ephemeral=True
+        )
+
+
+# ==========================================
+# SETCOMMANDLEVEL — УРОВЕНЬ КОМАНДЫ
+# ==========================================
+
+@bot.tree.command(
+    name="setcommandlevel",
+    description="Изменить необходимый уровень команды"
+)
+@app_commands.guild_only()
+@app_commands.describe(
+    command_name="Название команды без /",
+    level="Уровень от 1 до 10"
+)
+async def setcommandlevel(
+    interaction: discord.Interaction,
+    command_name: str,
+    level: app_commands.Range[int, 1, 10]
+):
+
+    if not is_server_owner(interaction):
+        await interaction.response.send_message(
+            "Только владелец сервера может менять настройки.",
+            ephemeral=True
+        )
+        return
+
+    command_name = command_name.lower().strip()
+
+    allowed_commands = {
+        "warn",
+        "ban",
+        "unban",
+        "setlevel",
+        "removelevel",
+        "setcommandlevel"
+    }
+
+    if command_name not in allowed_commands:
+        await interaction.response.send_message(
+            "Такой команды нет в списке.",
+            ephemeral=True
+        )
+        return
+
+    try:
+        await database.set_command_level(
+            interaction.guild.id,
+            command_name,
+            level
+        )
+
+        await interaction.response.send_message(
+            f"Для `/{command_name}` установлен уровень {level}.",
+            ephemeral=True
+        )
+
+    except Exception as error:
+        print(f"Ошибка setcommandlevel: {error}")
+
+        await interaction.response.send_message(
+            "Не удалось изменить уровень команды.",
+            ephemeral=True
+        )
+
+
+# ==========================================
+# ОБРАБОТКА ОШИБОК КОМАНД
+# ==========================================
+
+@bot.tree.error
+async def on_app_command_error(
+    interaction: discord.Interaction,
+    error: app_commands.AppCommandError
+):
+
+    print(f"Ошибка Slash-команды: {error}")
+
+    if isinstance(error, app_commands.CheckFailure):
+        message = str(error)
+
+        if not message or message == "The check functions for command failed.":
+            message = "У тебя недостаточно прав."
+
+    else:
+        message = "Произошла ошибка при выполнении команды."
 
     if interaction.response.is_done():
         await interaction.followup.send(
@@ -597,9 +766,9 @@ async def unban_error(interaction, error):
         )
 
 
-# ==================================
-# ЗАПУСК
-# ==================================
+# ==========================================
+# ФИНАЛЬНЫЙ ЗАПУСК
+# ==========================================
 
 if not TOKEN:
     raise RuntimeError("Не найден DISCORD_TOKEN")
