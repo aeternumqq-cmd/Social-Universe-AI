@@ -2,9 +2,15 @@ import discord
 from discord.ext import commands, tasks
 from discord import app_commands
 
+from datetime import datetime, timedelta, timezone
+
 from config import TOKEN
 import database
 
+
+# ==================================
+# НАСТРОЙКИ
+# ==================================
 
 intents = discord.Intents.default()
 intents.members = True
@@ -24,6 +30,10 @@ bot = SocialUniverseBot(
     intents=intents
 )
 
+
+# ==================================
+# СИСТЕМА УРОВНЕЙ
+# ==================================
 
 async def get_member_level(member: discord.Member) -> int:
     if member.id == member.guild.owner_id:
@@ -71,7 +81,7 @@ def has_access(command_name: str, default_level: int = 2):
         if member_level < required_level:
             raise app_commands.CheckFailure(
                 f"Недостаточный уровень доступа. "
-                f"Требуется уровень: {required_level}. "
+                f"Требуется: {required_level}. "
                 f"Твой уровень: {member_level}."
             )
 
@@ -81,7 +91,56 @@ def has_access(command_name: str, default_level: int = 2):
 
 
 # ==================================
-# АВТОМАТИЧЕСКОЕ СНЯТИЕ ВРЕМЕННЫХ БАНОВ
+# ОБЩАЯ ПРОВЕРКА ПРАВ
+# ==================================
+
+async def check_moderation_permissions(
+    interaction: discord.Interaction,
+    member: discord.Member
+):
+    moderator = interaction.user
+    guild = interaction.guild
+
+    if not isinstance(moderator, discord.Member):
+        return "Не удалось определить модератора."
+
+    if not moderator.guild_permissions.ban_members:
+        return "У тебя нет Discord-права Ban Members."
+
+    bot_member = guild.me
+
+    if bot_member is None or not bot_member.guild_permissions.ban_members:
+        return "У бота нет Discord-права Ban Members."
+
+    if member.id == moderator.id:
+        return "Нельзя применить наказание к самому себе."
+
+    if member.id == guild.owner_id:
+        return "Нельзя наказать владельца сервера."
+
+    if member.bot:
+        return "Нельзя наказать бота."
+
+    moderator_level = await get_member_level(moderator)
+    target_level = await get_member_level(member)
+
+    if target_level >= moderator_level:
+        return (
+            "Нельзя наказать участника "
+            "с равным или более высоким уровнем доступа."
+        )
+
+    if member.top_role >= bot_member.top_role:
+        return "Роль участника выше или равна роли бота."
+
+    if member.id == bot_member.id:
+        return "Бот не может наказать самого себя."
+
+    return None
+
+
+# ==================================
+# АВТОМАТИЧЕСКОЕ СНЯТИЕ БАНОВ
 # ==================================
 
 @tasks.loop(minutes=1)
@@ -104,12 +163,13 @@ async def check_expired_bans():
                 )
 
             except discord.NotFound:
-                # Пользователь уже не забанен
-                pass
+                print(
+                    f"Пользователь {user_id} уже не забанен."
+                )
 
             except discord.Forbidden:
                 print(
-                    f"Нет прав для разбана пользователя {user_id}"
+                    f"Нет прав для разбана пользователя {user_id}."
                 )
                 continue
 
@@ -131,9 +191,7 @@ async def check_expired_bans():
             )
 
     except Exception as error:
-        print(
-            f"Ошибка проверки временных банов: {error}"
-        )
+        print(f"Ошибка проверки банов: {error}")
 
 
 # ==================================
@@ -151,7 +209,7 @@ async def on_ready():
     print(f"Имя: {bot.user}")
     print(f"ID: {bot.user.id}")
     print(f"Серверов: {len(bot.guilds)}")
-    print("Проверка временных банов активна.")
+    print("Автоматическая проверка банов активна.")
     print("--------------------------------")
 
 
@@ -165,7 +223,7 @@ async def on_ready():
 )
 @app_commands.guild_only()
 @app_commands.describe(
-    member="Участник, которому выдаётся предупреждение",
+    member="Участник",
     reason="Причина предупреждения"
 )
 @has_access("warn", default_level=2)
@@ -253,44 +311,24 @@ async def warn(
             text="Social Universe Moderation"
         )
 
+        await interaction.followup.send(embed=embed)
+
+    except Exception as error:
+        print(f"Ошибка warn: {error}")
+
         await interaction.followup.send(
-            embed=embed,
+            "Не удалось выполнить команду.",
             ephemeral=True
         )
 
-    except Exception as error:
-        print(f"Ошибка команды warn: {error}")
-
-        message = (
-            "Не удалось выполнить команду. "
-            "Проверь подключение к Supabase."
-        )
-
-        if interaction.response.is_done():
-            await interaction.followup.send(
-                message,
-                ephemeral=True
-            )
-        else:
-            await interaction.response.send_message(
-                message,
-                ephemeral=True
-            )
-
 
 @warn.error
-async def warn_error(
-    interaction: discord.Interaction,
-    error: app_commands.AppCommandError
-):
-    if isinstance(error, app_commands.CheckFailure):
-        message = str(error)
-
-        if not message or message == "The check functions for command failed.":
-            message = "У тебя недостаточно прав для этой команды."
-    else:
-        print(f"Ошибка Slash-команды: {error}")
-        message = "Произошла ошибка при выполнении команды."
+async def warn_error(interaction, error):
+    message = (
+        str(error)
+        if isinstance(error, app_commands.CheckFailure)
+        else "Произошла ошибка при выполнении команды."
+    )
 
     if interaction.response.is_done():
         await interaction.followup.send(
@@ -304,8 +342,266 @@ async def warn_error(
         )
 
 
+# ==================================
+# КОМАНДА BAN
+# ==================================
+
+@bot.tree.command(
+    name="ban",
+    description="Заблокировать участника сервера"
+)
+@app_commands.guild_only()
+@app_commands.describe(
+    member="Участник для блокировки",
+    duration_minutes="Длительность в минутах. 0 — навсегда",
+    reason="Причина блокировки"
+)
+@has_access("ban", default_level=3)
+async def ban(
+    interaction: discord.Interaction,
+    member: discord.Member,
+    duration_minutes: app_commands.Range[int, 0, 525600],
+    reason: str
+):
+    await interaction.response.defer(ephemeral=True)
+
+    try:
+        error_message = await check_moderation_permissions(
+            interaction,
+            member
+        )
+
+        if error_message:
+            await interaction.followup.send(
+                error_message,
+                ephemeral=True
+            )
+            return
+
+        expires_at = None
+
+        if duration_minutes > 0:
+            expires_at = (
+                datetime.now(timezone.utc)
+                + timedelta(minutes=duration_minutes)
+            ).isoformat()
+
+        await interaction.guild.ban(
+            member,
+            reason=reason,
+            delete_message_seconds=0
+        )
+
+        try:
+            await database.add_ban(
+                guild_id=interaction.guild.id,
+                user_id=member.id,
+                moderator_id=interaction.user.id,
+                reason=reason,
+                expires_at=expires_at
+            )
+
+            await database.add_modlog(
+                guild_id=interaction.guild.id,
+                moderator_id=interaction.user.id,
+                target_user_id=member.id,
+                action=(
+                    "TEMP_BAN"
+                    if duration_minutes > 0
+                    else "PERMANENT_BAN"
+                ),
+                reason=reason
+            )
+
+        except Exception as database_error:
+            print(
+                f"Ошибка сохранения бана в Supabase: {database_error}"
+            )
+
+            await interaction.followup.send(
+                "Участник заблокирован в Discord, "
+                "но не удалось сохранить запись в Supabase. "
+                "Проверь базу данных и срок бана вручную.",
+                ephemeral=True
+            )
+            return
+
+        embed = discord.Embed(
+            title="🔨 Блокировка участника",
+            color=discord.Color.red()
+        )
+
+        embed.add_field(
+            name="Участник",
+            value=f"{member} (`{member.id}`)",
+            inline=False
+        )
+
+        embed.add_field(
+            name="Модератор",
+            value=interaction.user.mention,
+            inline=True
+        )
+
+        embed.add_field(
+            name="Срок",
+            value=(
+                f"{duration_minutes} минут"
+                if duration_minutes > 0
+                else "Перманентно"
+            ),
+            inline=True
+        )
+
+        embed.add_field(
+            name="Причина",
+            value=reason,
+            inline=False
+        )
+
+        await interaction.followup.send(
+            embed=embed,
+            ephemeral=True
+        )
+
+    except discord.Forbidden:
+        await interaction.followup.send(
+            "Discord отказал в блокировке. "
+            "Проверь права и иерархию ролей бота.",
+            ephemeral=True
+        )
+
+    except discord.HTTPException as error:
+        print(f"Ошибка Discord API: {error}")
+
+        await interaction.followup.send(
+            "Не удалось заблокировать участника.",
+            ephemeral=True
+        )
+
+    except Exception as error:
+        print(f"Ошибка ban: {error}")
+
+        await interaction.followup.send(
+            "Произошла неизвестная ошибка.",
+            ephemeral=True
+        )
+
+
+# ==================================
+# КОМАНДА UNBAN
+# ==================================
+
+@bot.tree.command(
+    name="unban",
+    description="Снять блокировку с пользователя"
+)
+@app_commands.guild_only()
+@app_commands.describe(
+    user_id="Discord ID пользователя",
+    reason="Причина разблокировки"
+)
+@has_access("unban", default_level=3)
+async def unban(
+    interaction: discord.Interaction,
+    user_id: str,
+    reason: str
+):
+    await interaction.response.defer(ephemeral=True)
+
+    try:
+        if not user_id.isdigit():
+            await interaction.followup.send(
+                "Укажи корректный Discord ID.",
+                ephemeral=True
+            )
+            return
+
+        if not interaction.user.guild_permissions.ban_members:
+            await interaction.followup.send(
+                "У тебя нет Discord-права Ban Members.",
+                ephemeral=True
+            )
+            return
+
+        if not interaction.guild.me.guild_permissions.ban_members:
+            await interaction.followup.send(
+                "У бота нет Discord-права Ban Members.",
+                ephemeral=True
+            )
+            return
+
+        target_id = int(user_id)
+
+        await interaction.guild.unban(
+            discord.Object(id=target_id),
+            reason=reason
+        )
+
+        await database.end_ban(
+            interaction.guild.id,
+            target_id
+        )
+
+        await database.add_modlog(
+            guild_id=interaction.guild.id,
+            moderator_id=interaction.user.id,
+            target_user_id=target_id,
+            action="MANUAL_UNBAN",
+            reason=reason
+        )
+
+        await interaction.followup.send(
+            f"Пользователь с ID `{target_id}` разблокирован.",
+            ephemeral=True
+        )
+
+    except discord.NotFound:
+        await interaction.followup.send(
+            "Пользователь не найден в списке заблокированных.",
+            ephemeral=True
+        )
+
+    except discord.Forbidden:
+        await interaction.followup.send(
+            "У бота недостаточно прав для разблокировки.",
+            ephemeral=True
+        )
+
+    except Exception as error:
+        print(f"Ошибка unban: {error}")
+
+        await interaction.followup.send(
+            "Не удалось выполнить разблокировку.",
+            ephemeral=True
+        )
+
+
+@unban.error
+async def unban_error(interaction, error):
+    message = (
+        str(error)
+        if isinstance(error, app_commands.CheckFailure)
+        else "Произошла ошибка при выполнении команды."
+    )
+
+    if interaction.response.is_done():
+        await interaction.followup.send(
+            message,
+            ephemeral=True
+        )
+    else:
+        await interaction.response.send_message(
+            message,
+            ephemeral=True
+        )
+
+
+# ==================================
+# ЗАПУСК
+# ==================================
+
 if not TOKEN:
     raise RuntimeError("Не найден DISCORD_TOKEN")
-
 
 bot.run(TOKEN)
