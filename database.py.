@@ -170,3 +170,55 @@ async def get_modlogs(guild_id, limit=20):
     return await asyncio.to_thread(
         _get_modlogs, guild_id, limit
     )
+async def get_guild_settings(guild_id):
+    def query():
+        return supabase.table("guild_settings") \
+            .select("settings") \
+            .eq("guild_id", str(guild_id)) \
+            .execute()
+
+    result = await asyncio.to_thread(query)
+
+    if result.data:
+        return result.data[0].get("settings", {})
+
+    return {}
+
+
+async def update_guild_settings(guild_id, settings):
+    current = await get_guild_settings(guild_id)
+    current.update(settings)
+
+    def query():
+        return supabase.table("guild_settings").upsert({
+            "guild_id": str(guild_id),
+            "settings": current
+        }).execute()
+
+    await asyncio.to_thread(query)
+    return current
+
+
+async def get_mute_role(guild_id):
+    settings = await get_guild_settings(guild_id)
+    return settings.get("mute_role_id")
+
+
+async def set_mute_role(guild_id, role_id):
+    return await update_guild_settings(guild_id, {
+        "mute_role_id": str(role_id)
+    })
+
+
+async def remove_mute_role(guild_id):
+    settings = await get_guild_settings(guild_id)
+    settings.pop("mute_role_id", None)
+
+    def query():
+        return supabase.table("guild_settings").upsert({
+            "guild_id": str(guild_id),
+            "settings": settings
+        }).execute()
+
+    await asyncio.to_thread(query)
+    return settings
