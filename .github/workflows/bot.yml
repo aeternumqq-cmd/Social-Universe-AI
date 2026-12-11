@@ -12,6 +12,10 @@ jobs:
   run-bot:
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    env:
+      DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }} 
 
     steps:
       - name: Download bot code
