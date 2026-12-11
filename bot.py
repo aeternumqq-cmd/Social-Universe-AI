@@ -779,26 +779,53 @@ async def setlevel(
         return
 
     try:
-        await database.set_role_level(
+        # Подтверждаем получение команды Discord
+        await interaction.response.defer(ephemeral=True)
+
+        # Сохраняем уровень в Supabase
+        result = await database.set_role_level(
             interaction.guild.id,
             role.id,
             level
         )
 
-        await interaction.response.send_message(
-            f"Роли {role.mention} назначен уровень {level}.",
+        print(
+            "[SETLEVEL SUCCESS] "
+            f"Сервер: {interaction.guild.id} | "
+            f"Роль: {role.id} | "
+            f"Уровень: {level} | "
+            f"Результат: {result}"
+        )
+
+        await interaction.followup.send(
+            f"✅ Роли {role.mention} назначен уровень **{level}**.\n"
+            "Изменение сохранено в Supabase.",
             ephemeral=True
         )
 
     except Exception as error:
-        print(
-            f"Ошибка setlevel: "
-            f"{type(error).__name__}: {error}"
-        )
+
+        error_type = type(error).__name__
+
+        error_message = getattr(error, "message", None)
+        error_code = getattr(error, "code", None)
+        error_details = getattr(error, "details", None)
+        error_hint = getattr(error, "hint", None)
+
+        print("=" * 50)
+        print("[SETLEVEL DATABASE ERROR]")
+        print(f"Тип: {error_type}")
+        print(f"Сообщение: {error_message or str(error)}")
+        print(f"Код: {error_code}")
+        print(f"Подробности: {error_details}")
+        print(f"Подсказка: {error_hint}")
+        print("=" * 50)
 
         await safe_reply(
             interaction,
-            f"Не удалось сохранить уровень: {type(error).__name__}"
+            "❌ Не удалось сохранить уровень роли в Supabase.\n"
+            f"Тип ошибки: `{error_type}`.\n"
+            "Подробности записаны в GitHub Actions."
         )
 
 
