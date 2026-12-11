@@ -9,8 +9,23 @@ import database
 
 
 # ==========================================
-# НАСТРОЙКИ БОТА
+# НАСТРОЙКИ И ИЕРАРХИЯ РОЛЕЙ
 # ==========================================
+
+ROLE_LEVELS = {
+    "Member": 1,
+    "Low Moderator": 2,
+    "Moderator": 3,
+    "Low Administrator": 4,
+    "Administrator": 5,
+    "High Administrator": 6,
+    "Curator": 7,
+    "Manager": 8,
+    "Co-Owner": 9,
+    "Owner": 10,
+}
+
+MEMBER_ROLE_NAME = "Member"
 
 intents = discord.Intents.default()
 intents.members = True
@@ -20,39 +35,23 @@ class SocialUniverseBot(commands.Bot):
 
     async def setup_hook(self):
         print("=" * 40)
-        print("НАЧАЛО ЗАПУСКА SOCIAL UNIVERSE BOT")
+        print("ЗАПУСК SOCIAL UNIVERSE BOT")
         print("=" * 40)
 
-        local_commands = self.tree.get_commands()
-
-        print(f"Локально зарегистрировано команд: {len(local_commands)}")
-
-        for command in local_commands:
-            print(f"  /{command.name}")
+        print(f"Локальных команд: {len(self.tree.get_commands())}")
 
         try:
             synced = await self.tree.sync()
-
-            print("=" * 40)
-            print(f"УСПЕХ: синхронизировано команд: {len(synced)}")
+            print(f"Синхронизировано команд: {len(synced)}")
 
             for command in synced:
-                print(f"  Discord: /{command.name}")
-
-            print("=" * 40)
-
-        except discord.Forbidden as error:
-            print("ОШИБКА: отсутствует доступ applications.commands")
-            print(error)
-            raise
-
-        except app_commands.CommandSyncFailure as error:
-            print("ОШИБКА: Discord отклонил формат команды")
-            print(error)
-            raise
+                print(f"/{command.name}")
 
         except Exception as error:
-            print(f"ОШИБКА СИНХРОНИЗАЦИИ: {type(error).__name__}: {error}")
+            print(
+                f"Ошибка синхронизации: "
+                f"{type(error).__name__}: {error}"
+            )
             raise
 
 
@@ -60,6 +59,33 @@ bot = SocialUniverseBot(
     command_prefix="!",
     intents=intents
 )
+
+
+# ==========================================
+# ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
+# ==========================================
+
+async def safe_reply(interaction, message, ephemeral=True):
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(
+                message,
+                ephemeral=ephemeral
+            )
+        else:
+            await interaction.response.send_message(
+                message,
+                ephemeral=ephemeral
+            )
+    except discord.HTTPException as error:
+        print(f"Ошибка отправки сообщения: {error}")
+
+
+def is_server_owner(interaction):
+    return (
+        interaction.guild is not None
+        and interaction.user.id == interaction.guild.owner_id
+    )
 
 
 # ==========================================
@@ -71,15 +97,27 @@ async def get_member_level(member: discord.Member) -> int:
     if member.id == member.guild.owner_id:
         return 10
 
+    # Сначала загружаем уровни из Supabase.
     role_levels = await database.get_role_levels(
         member.guild.id
     )
 
-    levels = [
-        role_levels[str(role.id)]
-        for role in member.roles
-        if str(role.id) in role_levels
-    ]
+    levels = []
+
+    for role in member.roles:
+
+        # Сохранённый уровень по ID имеет приоритет.
+        saved_level = role_levels.get(str(role.id))
+
+        if saved_level is not None:
+            levels.append(int(saved_level))
+            continue
+
+        # Если записи нет, используем название роли.
+        default_level = ROLE_LEVELS.get(role.name)
+
+        if default_level is not None:
+            levels.append(default_level)
 
     return max(levels, default=1)
 
@@ -124,7 +162,7 @@ def has_access(command_name: str, default_level: int = 2):
 
 
 # ==========================================
-# ПРОВЕРКА ПРАВ МОДЕРАТОРА И БОТА
+# ПРОВЕРКА ПРАВ МОДЕРАЦИИ
 # ==========================================
 
 async def check_moderation_permissions(
@@ -147,13 +185,13 @@ async def check_moderation_permissions(
         return "У тебя нет права Ban Members."
 
     if bot_member is None:
-        return "Не удалось определить бота на сервере."
+        return "Не удалось определить бота."
 
     if not bot_member.guild_permissions.ban_members:
         return "У бота нет права Ban Members."
 
     if member.bot:
-        return "Нельзя применить это наказание к боту."
+        return "Нельзя применить наказание к боту."
 
     if member.id == moderator.id:
         return "Нельзя наказать самого себя."
@@ -177,6 +215,63 @@ async def check_moderation_permissions(
         return "Роль участника выше или равна роли бота."
 
     return None
+
+
+# ==========================================
+# АВТОМАТИЧЕСКАЯ ВЫДАЧА MEMBER
+# ==========================================
+
+@bot.event
+async def on_member_join(member: discord.Member):
+
+    if member.bot:
+        return
+
+    role = discord.utils.get(
+        member.guild.roles,
+        name=MEMBER_ROLE_NAME
+    )
+
+    if role is None:
+        print(
+            f"ОШИБКА: роль {MEMBER_ROLE_NAME} "
+            f"не найдена на сервере {member.guild.name}"
+        )
+        return
+
+    bot_member = member.guild.me
+
+    if bot_member is None:
+        print("ОШИБКА: не удалось определить бота.")
+        return
+
+    if not bot_member.guild_permissions.manage_roles:
+        print("ОШИБКА: у бота нет права Manage Roles.")
+        return
+
+    if role >= bot_member.top_role:
+        print(
+            "ОШИБКА: роль Member находится выше "
+            "или на одном уровне с ролью бота."
+        )
+        return
+
+    try:
+        await member.add_roles(
+            role,
+            reason="Автоматическая выдача роли новому участнику"
+        )
+
+        print(
+            f"Роль Member выдана: "
+            f"{member} ({member.id})"
+        )
+
+    except discord.Forbidden:
+        print("ОШИБКА: Discord запретил выдачу роли.")
+
+    except discord.HTTPException as error:
+        print(f"Ошибка выдачи Member: {error}")
 
 
 # ==========================================
@@ -264,6 +359,7 @@ async def on_ready():
     print(f"Имя: {bot.user}")
     print(f"ID: {bot.user.id}")
     print(f"Серверов: {len(bot.guilds)}")
+    print("Автовыдача Member активна.")
     print("Автоматическая проверка банов активна.")
     print("=" * 40)
 
@@ -290,35 +386,35 @@ async def warn(
 
     moderator = interaction.user
 
-    if member.bot:
-        await interaction.response.send_message(
-            "Нельзя выдать предупреждение боту.",
-            ephemeral=True
-        )
-        return
-
-    if member.id == moderator.id:
-        await interaction.response.send_message(
-            "Нельзя предупредить самого себя.",
-            ephemeral=True
-        )
-        return
-
-    if member.id == interaction.guild.owner_id:
-        await interaction.response.send_message(
-            "Нельзя предупредить владельца сервера.",
-            ephemeral=True
-        )
-        return
-
     try:
+        if member.bot:
+            await safe_reply(
+                interaction,
+                "Нельзя выдать предупреждение боту."
+            )
+            return
+
+        if member.id == moderator.id:
+            await safe_reply(
+                interaction,
+                "Нельзя предупредить самого себя."
+            )
+            return
+
+        if member.id == interaction.guild.owner_id:
+            await safe_reply(
+                interaction,
+                "Нельзя предупредить владельца сервера."
+            )
+            return
+
         moderator_level = await get_member_level(moderator)
         target_level = await get_member_level(member)
 
         if target_level >= moderator_level:
-            await interaction.response.send_message(
-                "Недостаточно прав для наказания этого участника.",
-                ephemeral=True
+            await safe_reply(
+                interaction,
+                "Недостаточно прав для наказания этого участника."
             )
             return
 
@@ -366,17 +462,10 @@ async def warn(
 
     except Exception as error:
         print(f"Ошибка warn: {error}")
-
-        if interaction.response.is_done():
-            await interaction.followup.send(
-                "Не удалось выполнить команду.",
-                ephemeral=True
-            )
-        else:
-            await interaction.response.send_message(
-                "Не удалось выполнить команду.",
-                ephemeral=True
-            )
+        await safe_reply(
+            interaction,
+            "Не удалось выполнить команду."
+        )
 
 
 # ==========================================
@@ -561,7 +650,7 @@ async def unban(
 
         if bot_member is None:
             await interaction.followup.send(
-                "Не удалось определить бота на сервере.",
+                "Не удалось определить бота.",
                 ephemeral=True
             )
             return
@@ -620,18 +709,6 @@ async def unban(
 
 
 # ==========================================
-# ПРОВЕРКА ВЛАДЕЛЬЦА СЕРВЕРА
-# ==========================================
-
-def is_server_owner(interaction):
-
-    return (
-        interaction.guild is not None
-        and interaction.user.id == interaction.guild.owner_id
-    )
-
-
-# ==========================================
 # SETLEVEL — НАЗНАЧЕНИЕ УРОВНЯ РОЛИ
 # ==========================================
 
@@ -642,25 +719,35 @@ def is_server_owner(interaction):
 @app_commands.guild_only()
 @app_commands.describe(
     role="Роль",
-    level="Уровень от 1 до 9"
+    level="Уровень от 1 до 10"
 )
 async def setlevel(
     interaction: discord.Interaction,
     role: discord.Role,
-    level: app_commands.Range[int, 1, 9]
+    level: app_commands.Range[int, 1, 10]
 ):
 
     if not is_server_owner(interaction):
-        await interaction.response.send_message(
-            "Только владелец сервера может управлять уровнями.",
-            ephemeral=True
+        await safe_reply(
+            interaction,
+            "Только владелец сервера может управлять уровнями."
         )
         return
 
     if role.is_default() or role.managed:
-        await interaction.response.send_message(
-            "Нельзя назначить уровень этой роли.",
-            ephemeral=True
+        await safe_reply(
+            interaction,
+            "Нельзя назначить уровень этой роли."
+        )
+        return
+
+    expected_level = ROLE_LEVELS.get(role.name)
+
+    if expected_level is not None and expected_level != level:
+        await safe_reply(
+            interaction,
+            f"Для роли {role.name} предусмотрен уровень "
+            f"{expected_level}, а не {level}."
         )
         return
 
@@ -677,11 +764,14 @@ async def setlevel(
         )
 
     except Exception as error:
-        print(f"Ошибка setlevel: {error}")
+        print(
+            f"Ошибка setlevel: "
+            f"{type(error).__name__}: {error}"
+        )
 
-        await interaction.response.send_message(
-            "Не удалось сохранить уровень.",
-            ephemeral=True
+        await safe_reply(
+            interaction,
+            f"Не удалось сохранить уровень: {type(error).__name__}"
         )
 
 
@@ -694,18 +784,16 @@ async def setlevel(
     description="Удалить уровень доступа роли"
 )
 @app_commands.guild_only()
-@app_commands.describe(
-    role="Роль"
-)
+@app_commands.describe(role="Роль")
 async def removelevel(
     interaction: discord.Interaction,
     role: discord.Role
 ):
 
     if not is_server_owner(interaction):
-        await interaction.response.send_message(
-            "Только владелец сервера может управлять уровнями.",
-            ephemeral=True
+        await safe_reply(
+            interaction,
+            "Только владелец сервера может управлять уровнями."
         )
         return
 
@@ -717,16 +805,16 @@ async def removelevel(
 
         await interaction.response.send_message(
             f"Уровень роли {role.mention} удалён. "
-            "Теперь её уровень — 1.",
+            "Будет использоваться уровень по названию роли.",
             ephemeral=True
         )
 
     except Exception as error:
         print(f"Ошибка removelevel: {error}")
 
-        await interaction.response.send_message(
-            "Не удалось удалить уровень.",
-            ephemeral=True
+        await safe_reply(
+            interaction,
+            "Не удалось удалить уровень."
         )
 
 
@@ -750,9 +838,9 @@ async def setcommandlevel(
 ):
 
     if not is_server_owner(interaction):
-        await interaction.response.send_message(
-            "Только владелец сервера может менять настройки.",
-            ephemeral=True
+        await safe_reply(
+            interaction,
+            "Только владелец сервера может менять настройки."
         )
         return
 
@@ -765,9 +853,9 @@ async def setcommandlevel(
     }
 
     if command_name not in allowed_commands:
-        await interaction.response.send_message(
-            "Можно настроить только команды warn, ban и unban.",
-            ephemeral=True
+        await safe_reply(
+            interaction,
+            "Можно настроить только warn, ban и unban."
         )
         return
 
@@ -786,9 +874,9 @@ async def setcommandlevel(
     except Exception as error:
         print(f"Ошибка setcommandlevel: {error}")
 
-        await interaction.response.send_message(
-            "Не удалось изменить уровень команды.",
-            ephemeral=True
+        await safe_reply(
+            interaction,
+            "Не удалось изменить уровень команды."
         )
 
 
@@ -810,26 +898,16 @@ async def on_app_command_error(
     if isinstance(error, app_commands.CheckFailure):
         message = str(error)
 
-        if not message or message == "The check functions for command failed.":
+        if (
+            not message
+            or message == "The check functions for command failed."
+        ):
             message = "У тебя недостаточно прав."
 
     else:
         message = "Произошла ошибка при выполнении команды."
 
-    try:
-        if interaction.response.is_done():
-            await interaction.followup.send(
-                message,
-                ephemeral=True
-            )
-        else:
-            await interaction.response.send_message(
-                message,
-                ephemeral=True
-            )
-
-    except discord.HTTPException as error:
-        print(f"Не удалось отправить сообщение об ошибке: {error}")
+    await safe_reply(interaction, message)
 
 
 # ==========================================
