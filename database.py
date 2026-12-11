@@ -1,4 +1,5 @@
 import asyncio
+import traceback
 from datetime import datetime, timezone
 
 from supabase import create_client
@@ -14,6 +15,55 @@ supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 async def run_query(function):
     return await asyncio.to_thread(function)
+
+
+def log_database_error(operation, error):
+    print("\n" + "=" * 60)
+    print(f"[SUPABASE ERROR] Операция: {operation}")
+    print(f"Тип ошибки: {type(error).__name__}")
+    print(f"Сообщение: {str(error)}")
+
+    for attribute in ("message", "code", "details", "hint"):
+        value = getattr(error, attribute, None)
+        print(f"{attribute}: {value}")
+
+    response = getattr(error, "response", None)
+
+    if response is not None:
+        print(f"HTTP status: {getattr(response, 'status_code', None)}")
+        try:
+            print(f"HTTP response: {response.text}")
+        except Exception:
+            pass
+
+    print("[SUPABASE TRACEBACK]")
+    traceback.print_exc()
+    print("=" * 60 + "\n")
+
+
+async def check_role_levels_table():
+    """
+    Проверяет доступность таблицы role_levels на чтение.
+    Проверка не изменяет данные.
+    """
+
+    def query():
+        return supabase.table("role_levels").select(
+            "role_id, access_level"
+        ).limit(1).execute().data
+
+    try:
+        result = await run_query(query)
+        print(
+            "[SUPABASE CHECK SUCCESS] "
+            "Таблица role_levels доступна для чтения. "
+            f"Получено строк: {len(result)}"
+        )
+        return True
+
+    except Exception as error:
+        log_database_error("Проверка role_levels", error)
+        return False
 
 
 # =====================================
@@ -243,14 +293,34 @@ async def set_role_level(guild_id, role_id, level):
     if not 1 <= level <= 10:
         raise ValueError("Уровень должен быть от 1 до 10.")
 
-    def query():
-        return supabase.table("role_levels").upsert({
-            "guild_id": str(guild_id),
-            "role_id": str(role_id),
-            "access_level": level
-        }, on_conflict="guild_id,role_id").execute().data
+    payload = {
+        "guild_id": str(guild_id),
+        "role_id": str(role_id),
+        "access_level": level
+    }
 
-    return await run_query(query)
+    def query():
+        return supabase.table("role_levels").upsert(
+            payload,
+            on_conflict="guild_id,role_id"
+        ).execute().data
+
+    try:
+        result = await run_query(query)
+
+        print(
+            "[ROLE LEVEL SAVE SUCCESS] "
+            f"guild_id={guild_id}, "
+            f"role_id={role_id}, "
+            f"access_level={level}, "
+            f"result={result}"
+        )
+
+        return result
+
+    except Exception as error:
+        log_database_error("Сохранение уровня роли", error)
+        raise
 
 
 async def remove_role_level(guild_id, role_id):
