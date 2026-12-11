@@ -46,7 +46,6 @@ class SocialUniverseBot(commands.Bot):
 
         print(f"Локальных команд: {len(self.tree.get_commands())}")
 
-        # Проверка доступности Supabase
         print("[STARTUP] Проверка таблицы role_levels...")
 
         try:
@@ -55,7 +54,6 @@ class SocialUniverseBot(commands.Bot):
             print("[STARTUP] Ошибка проверки Supabase:")
             traceback.print_exc()
 
-        # Синхронизация Slash-команд
         try:
             synced = await self.tree.sync()
 
@@ -105,6 +103,20 @@ def is_server_owner(interaction):
         interaction.guild is not None
         and interaction.user.id == interaction.guild.owner_id
     )
+
+
+def format_date(value):
+    if value is None:
+        return "Неизвестно"
+
+    return discord.utils.format_dt(value, style="F")
+
+
+def format_relative_date(value):
+    if value is None:
+        return "Неизвестно"
+
+    return discord.utils.format_dt(value, style="R")
 
 
 # ==========================================
@@ -230,6 +242,387 @@ async def check_moderation_permissions(
         return "Роль участника выше или равна роли бота."
 
     return None
+
+
+# ==========================================
+# 👤 PROFILE — ПРОФИЛЬ УЧАСТНИКА
+# ==========================================
+
+@bot.tree.command(
+    name="profile",
+    description="Посмотреть профиль участника"
+)
+@app_commands.guild_only()
+@app_commands.describe(
+    member="Участник, чей профиль нужно посмотреть"
+)
+async def profile(
+    interaction: discord.Interaction,
+    member: discord.Member = None
+):
+
+    member = member or interaction.user
+
+    embed = discord.Embed(
+        title=f"👤 Профиль {member.display_name}",
+        color=discord.Color.blurple()
+    )
+
+    embed.set_thumbnail(
+        url=member.display_avatar.url
+    )
+
+    embed.add_field(
+        name="Имя",
+        value=member.display_name,
+        inline=True
+    )
+
+    embed.add_field(
+        name="Пользователь",
+        value=str(member),
+        inline=True
+    )
+
+    embed.add_field(
+        name="ID",
+        value=f"`{member.id}`",
+        inline=False
+    )
+
+    embed.add_field(
+        name="Дата регистрации",
+        value=(
+            f"{format_date(member.created_at)}\n"
+            f"{format_relative_date(member.created_at)}"
+        ),
+        inline=False
+    )
+
+    embed.add_field(
+        name="Дата вступления",
+        value=(
+            f"{format_date(member.joined_at)}\n"
+            f"{format_relative_date(member.joined_at)}"
+        ),
+        inline=False
+    )
+
+    roles = [
+        role.mention
+        for role in reversed(member.roles)
+        if not role.is_default()
+    ]
+
+    roles_text = ", ".join(roles) if roles else "Нет ролей"
+
+    if len(roles_text) > 1000:
+        roles_text = roles_text[:997] + "..."
+
+    embed.add_field(
+        name=f"Роли ({len(roles)})",
+        value=roles_text,
+        inline=False
+    )
+
+    embed.add_field(
+        name="Бот",
+        value="Да" if member.bot else "Нет",
+        inline=True
+    )
+
+    embed.set_footer(
+        text=f"Social Universe • {interaction.guild.name}"
+    )
+
+    await interaction.response.send_message(
+        embed=embed,
+        ephemeral=True
+    )
+
+
+# ==========================================
+# 👤 USERINFO — ПОДРОБНАЯ ИНФОРМАЦИЯ
+# ==========================================
+
+@bot.tree.command(
+    name="userinfo",
+    description="Получить подробную информацию об участнике"
+)
+@app_commands.guild_only()
+@app_commands.describe(
+    member="Участник для просмотра"
+)
+async def userinfo(
+    interaction: discord.Interaction,
+    member: discord.Member = None
+):
+
+    member = member or interaction.user
+
+    embed = discord.Embed(
+        title="📋 Информация об участнике",
+        color=discord.Color.blue()
+    )
+
+    embed.set_thumbnail(
+        url=member.display_avatar.url
+    )
+
+    embed.add_field(
+        name="Имя на сервере",
+        value=member.display_name,
+        inline=True
+    )
+
+    embed.add_field(
+        name="Имя пользователя",
+        value=str(member),
+        inline=True
+    )
+
+    embed.add_field(
+        name="ID",
+        value=f"`{member.id}`",
+        inline=False
+    )
+
+    embed.add_field(
+        name="Аккаунт создан",
+        value=format_date(member.created_at),
+        inline=False
+    )
+
+    embed.add_field(
+        name="Вступил на сервер",
+        value=format_date(member.joined_at),
+        inline=False
+    )
+
+    embed.add_field(
+        name="Самая высокая роль",
+        value=member.top_role.mention,
+        inline=True
+    )
+
+    embed.add_field(
+        name="Количество ролей",
+        value=str(len(member.roles) - 1),
+        inline=True
+    )
+
+    embed.add_field(
+        name="Уровень доступа Social Universe",
+        value=str(await get_member_level(member)),
+        inline=True
+    )
+
+    permissions = []
+
+    if member.guild_permissions.administrator:
+        permissions.append("Administrator")
+
+    if member.guild_permissions.manage_guild:
+        permissions.append("Manage Server")
+
+    if member.guild_permissions.manage_roles:
+        permissions.append("Manage Roles")
+
+    if member.guild_permissions.manage_messages:
+        permissions.append("Manage Messages")
+
+    if member.guild_permissions.ban_members:
+        permissions.append("Ban Members")
+
+    if member.guild_permissions.kick_members:
+        permissions.append("Kick Members")
+
+    if member.guild_permissions.moderate_members:
+        permissions.append("Moderate Members")
+
+    embed.add_field(
+        name="Основные разрешения",
+        value=", ".join(permissions) if permissions else "Нет особых разрешений",
+        inline=False
+    )
+
+    embed.add_field(
+        name="Бот",
+        value="Да" if member.bot else "Нет",
+        inline=True
+    )
+
+    embed.add_field(
+        name="Бустер сервера",
+        value="Да" if member.premium_since else "Нет",
+        inline=True
+    )
+
+    embed.set_footer(
+        text=f"Social Universe • ID: {member.id}"
+    )
+
+    await interaction.response.send_message(
+        embed=embed,
+        ephemeral=True
+    )
+
+
+# ==========================================
+# 🌐 SERVERINFO — ИНФОРМАЦИЯ О СЕРВЕРЕ
+# ==========================================
+
+@bot.tree.command(
+    name="serverinfo",
+    description="Посмотреть информацию о сервере"
+)
+@app_commands.guild_only()
+async def serverinfo(
+    interaction: discord.Interaction
+):
+
+    guild = interaction.guild
+
+    embed = discord.Embed(
+        title=f"🌐 {guild.name}",
+        color=discord.Color.blurple()
+    )
+
+    if guild.icon:
+        embed.set_thumbnail(
+            url=guild.icon.url
+        )
+
+    embed.add_field(
+        name="Название",
+        value=guild.name,
+        inline=True
+    )
+
+    embed.add_field(
+        name="ID сервера",
+        value=f"`{guild.id}`",
+        inline=True
+    )
+
+    embed.add_field(
+        name="Владелец",
+        value=f"<@{guild.owner_id}>",
+        inline=False
+    )
+
+    embed.add_field(
+        name="Участники",
+        value=str(guild.member_count or "Неизвестно"),
+        inline=True
+    )
+
+    embed.add_field(
+        name="Создан",
+        value=format_date(guild.created_at),
+        inline=False
+    )
+
+    embed.add_field(
+        name="Уровень бустов",
+        value=str(guild.premium_tier),
+        inline=True
+    )
+
+    embed.add_field(
+        name="Количество бустов",
+        value=str(guild.premium_subscription_count or 0),
+        inline=True
+    )
+
+    embed.add_field(
+        name="Количество ролей",
+        value=str(len(guild.roles)),
+        inline=True
+    )
+
+    embed.add_field(
+        name="Количество каналов",
+        value=str(len(guild.channels)),
+        inline=True
+    )
+
+    embed.add_field(
+        name="Уровень проверки",
+        value=str(guild.verification_level),
+        inline=True
+    )
+
+    embed.add_field(
+        name="Регион",
+        value="Определяется Discord",
+        inline=True
+    )
+
+    if guild.description:
+        embed.add_field(
+            name="Описание",
+            value=guild.description[:1000],
+            inline=False
+        )
+
+    if guild.banner:
+        embed.set_image(
+            url=guild.banner.url
+        )
+
+    embed.set_footer(
+        text=f"Social Universe • {guild.name}"
+    )
+
+    await interaction.response.send_message(
+        embed=embed,
+        ephemeral=True
+    )
+
+
+# ==========================================
+# 🖼️ AVATAR — ПРОСМОТР АВАТАРА
+# ==========================================
+
+@bot.tree.command(
+    name="avatar",
+    description="Посмотреть аватар участника"
+)
+@app_commands.guild_only()
+@app_commands.describe(
+    member="Участник, чей аватар нужно посмотреть"
+)
+async def avatar(
+    interaction: discord.Interaction,
+    member: discord.Member = None
+):
+
+    member = member or interaction.user
+
+    embed = discord.Embed(
+        title=f"🖼️ Аватар {member.display_name}",
+        color=discord.Color.blurple()
+    )
+
+    embed.set_image(
+        url=member.display_avatar.with_size(1024).url
+    )
+
+    embed.add_field(
+        name="Ссылка",
+        value=f"[Открыть оригинал]({member.display_avatar.url})",
+        inline=False
+    )
+
+    embed.set_footer(
+        text=f"ID: {member.id}"
+    )
+
+    await interaction.response.send_message(
+        embed=embed,
+        ephemeral=True
+    )
 
 
 # ==========================================
