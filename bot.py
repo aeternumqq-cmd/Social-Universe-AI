@@ -32,7 +32,6 @@ intents.members = True
 
 
 class SocialUniverseBot(commands.Bot):
-
     async def setup_hook(self):
         print("=" * 40)
         print("ЗАПУСК SOCIAL UNIVERSE BOT")
@@ -77,6 +76,7 @@ async def safe_reply(interaction, message, ephemeral=True):
                 message,
                 ephemeral=ephemeral
             )
+
     except discord.HTTPException as error:
         print(f"Ошибка отправки сообщения: {error}")
 
@@ -97,7 +97,6 @@ async def get_member_level(member: discord.Member) -> int:
     if member.id == member.guild.owner_id:
         return 10
 
-    # Сначала загружаем уровни из Supabase.
     role_levels = await database.get_role_levels(
         member.guild.id
     )
@@ -105,15 +104,12 @@ async def get_member_level(member: discord.Member) -> int:
     levels = []
 
     for role in member.roles:
-
-        # Сохранённый уровень по ID имеет приоритет.
         saved_level = role_levels.get(str(role.id))
 
         if saved_level is not None:
             levels.append(int(saved_level))
             continue
 
-        # Если записи нет, используем название роли.
         default_level = ROLE_LEVELS.get(role.name)
 
         if default_level is not None:
@@ -224,54 +220,84 @@ async def check_moderation_permissions(
 @bot.event
 async def on_member_join(member: discord.Member):
 
-    if member.bot:
-        return
-
-    role = discord.utils.get(
-        member.guild.roles,
-        name=MEMBER_ROLE_NAME
+    print(
+        f"[JOIN EVENT] Новый участник: "
+        f"{member} | ID: {member.id} | "
+        f"Сервер: {member.guild.name}"
     )
 
-    if role is None:
-        print(
-            f"ОШИБКА: роль {MEMBER_ROLE_NAME} "
-            f"не найдена на сервере {member.guild.name}"
-        )
-        return
-
-    bot_member = member.guild.me
-
-    if bot_member is None:
-        print("ОШИБКА: не удалось определить бота.")
-        return
-
-    if not bot_member.guild_permissions.manage_roles:
-        print("ОШИБКА: у бота нет права Manage Roles.")
-        return
-
-    if role >= bot_member.top_role:
-        print(
-            "ОШИБКА: роль Member находится выше "
-            "или на одном уровне с ролью бота."
-        )
+    if member.bot:
+        print("[JOIN INFO] Вступил бот. Выдача Member пропущена.")
         return
 
     try:
+        role = discord.utils.get(
+            member.guild.roles,
+            name=MEMBER_ROLE_NAME
+        )
+
+        if role is None:
+            print(
+                f"[JOIN ERROR] Роль "
+                f"{MEMBER_ROLE_NAME} не найдена."
+            )
+            return
+
+        bot_member = member.guild.me
+
+        if bot_member is None:
+            print("[JOIN ERROR] Не удалось определить бота.")
+            return
+
+        if not bot_member.guild_permissions.manage_roles:
+            print(
+                "[JOIN ERROR] У бота отсутствует "
+                "разрешение Manage Roles."
+            )
+            return
+
+        if role >= bot_member.top_role:
+            print(
+                "[JOIN ERROR] Роль Member находится выше "
+                "или на одном уровне с ролью бота. "
+                "Подними роль бота выше Member."
+            )
+            return
+
+        if role in member.roles:
+            print(
+                f"[JOIN INFO] Участник {member} "
+                "уже имеет роль Member."
+            )
+            return
+
         await member.add_roles(
             role,
             reason="Автоматическая выдача роли новому участнику"
         )
 
         print(
-            f"Роль Member выдана: "
+            f"[JOIN SUCCESS] Роль Member выдана: "
             f"{member} ({member.id})"
         )
 
     except discord.Forbidden:
-        print("ОШИБКА: Discord запретил выдачу роли.")
+        print(
+            "[JOIN ERROR] Discord запретил выдачу роли. "
+            "Проверь разрешения и иерархию ролей."
+        )
 
     except discord.HTTPException as error:
-        print(f"Ошибка выдачи Member: {error}")
+        print(
+            f"[JOIN HTTP ERROR] "
+            f"{type(error).__name__}: {error}"
+        )
+
+    except Exception as error:
+        print(
+            f"[JOIN CRITICAL ERROR] "
+            f"{type(error).__name__}: {error}"
+        )
 
 
 # ==========================================
@@ -462,6 +488,7 @@ async def warn(
 
     except Exception as error:
         print(f"Ошибка warn: {error}")
+
         await safe_reply(
             interaction,
             "Не удалось выполнить команду."
