@@ -24,13 +24,19 @@ def log_database_error(operation, error):
     print(f"Сообщение: {str(error)}")
 
     for attribute in ("message", "code", "details", "hint"):
-        value = getattr(error, attribute, None)
-        print(f"{attribute}: {value}")
+        print(
+            f"{attribute}: "
+            f"{getattr(error, attribute, None)}"
+        )
 
     response = getattr(error, "response", None)
 
     if response is not None:
-        print(f"HTTP status: {getattr(response, 'status_code', None)}")
+        print(
+            f"HTTP status: "
+            f"{getattr(response, 'status_code', None)}"
+        )
+
         try:
             print(f"HTTP response: {response.text}")
         except Exception:
@@ -41,11 +47,11 @@ def log_database_error(operation, error):
     print("=" * 60 + "\n")
 
 
+# =====================================
+# STARTUP CHECK
+# =====================================
+
 async def check_role_levels_table():
-    """
-    Проверяет доступность таблицы role_levels на чтение.
-    Проверка не изменяет данные.
-    """
 
     def query():
         return supabase.table("role_levels").select(
@@ -54,11 +60,12 @@ async def check_role_levels_table():
 
     try:
         result = await run_query(query)
+
         print(
             "[SUPABASE CHECK SUCCESS] "
-            "Таблица role_levels доступна для чтения. "
-            f"Получено строк: {len(result)}"
+            f"role_levels доступна. Строк: {len(result)}"
         )
+
         return True
 
     except Exception as error:
@@ -71,6 +78,7 @@ async def check_role_levels_table():
 # =====================================
 
 async def add_warning(guild_id, user_id, moderator_id, reason):
+
     def query():
         return supabase.table("warnings").insert({
             "guild_id": str(guild_id),
@@ -84,6 +92,7 @@ async def add_warning(guild_id, user_id, moderator_id, reason):
 
 
 async def get_warnings(guild_id, user_id):
+
     def query():
         return supabase.table("warnings").select("*").eq(
             "guild_id", str(guild_id)
@@ -97,6 +106,7 @@ async def get_warnings(guild_id, user_id):
 
 
 async def remove_warning(guild_id, warning_id):
+
     def query():
         return supabase.table("warnings").update({
             "active": False
@@ -112,6 +122,7 @@ async def remove_warning(guild_id, warning_id):
 
 
 async def clear_warnings(guild_id, user_id):
+
     def query():
         return supabase.table("warnings").update({
             "active": False
@@ -131,22 +142,31 @@ async def clear_warnings(guild_id, user_id):
 # =====================================
 
 async def add_mute(
-    guild_id, user_id, moderator_id, reason, expires_at
+    guild_id,
+    user_id,
+    moderator_id,
+    reason,
+    expires_at=None
 ):
+    payload = {
+        "guild_id": str(guild_id),
+        "user_id": str(user_id),
+        "moderator_id": str(moderator_id),
+        "reason": reason,
+        "expires_at": expires_at,
+        "active": True
+    }
+
     def query():
-        return supabase.table("mutes").insert({
-            "guild_id": str(guild_id),
-            "user_id": str(user_id),
-            "moderator_id": str(moderator_id),
-            "reason": reason,
-            "expires_at": expires_at,
-            "active": True
-        }).execute().data
+        return supabase.table("mutes").insert(
+            payload
+        ).execute().data
 
     return await run_query(query)
 
 
 async def get_active_mutes(guild_id):
+
     def query():
         return supabase.table("mutes").select("*").eq(
             "guild_id", str(guild_id)
@@ -157,9 +177,26 @@ async def get_active_mutes(guild_id):
     return await run_query(query)
 
 
-async def end_mute(guild_id, user_id):
+async def get_expired_mutes():
+
     def query():
-        return supabase.table("mutes").update({
+        now = datetime.now(timezone.utc).isoformat()
+
+        return supabase.table("mutes").select("*").eq(
+            "active", True
+        ).not_.is_(
+            "expires_at", "null"
+        ).lte(
+            "expires_at", now
+        ).execute().data
+
+    return await run_query(query)
+
+
+async def end_mute(guild_id, user_id, mute_id=None):
+
+    def query():
+        request = supabase.table("mutes").update({
             "active": False
         }).eq(
             "guild_id", str(guild_id)
@@ -167,9 +204,32 @@ async def end_mute(guild_id, user_id):
             "user_id", str(user_id)
         ).eq(
             "active", True
-        ).execute().data
+        )
+
+        if mute_id is not None:
+            request = request.eq("id", mute_id)
+
+        return request.execute().data
 
     return await run_query(query)
+
+
+async def has_active_mute(guild_id, user_id):
+
+    def query():
+        return supabase.table("mutes").select(
+            "id"
+        ).eq(
+            "guild_id", str(guild_id)
+        ).eq(
+            "user_id", str(user_id)
+        ).eq(
+            "active", True
+        ).limit(1).execute().data
+
+    result = await run_query(query)
+
+    return bool(result)
 
 
 # =====================================
@@ -177,8 +237,13 @@ async def end_mute(guild_id, user_id):
 # =====================================
 
 async def add_ban(
-    guild_id, user_id, moderator_id, reason, expires_at=None
+    guild_id,
+    user_id,
+    moderator_id,
+    reason,
+    expires_at=None
 ):
+
     def query():
         return supabase.table("bans").insert({
             "guild_id": str(guild_id),
@@ -193,6 +258,7 @@ async def add_ban(
 
 
 async def get_active_bans(guild_id):
+
     def query():
         return supabase.table("bans").select("*").eq(
             "guild_id", str(guild_id)
@@ -204,6 +270,7 @@ async def get_active_bans(guild_id):
 
 
 async def get_expired_bans():
+
     def query():
         now = datetime.now(timezone.utc).isoformat()
 
@@ -218,9 +285,10 @@ async def get_expired_bans():
     return await run_query(query)
 
 
-async def end_ban(guild_id, user_id):
+async def end_ban(guild_id, user_id, ban_id=None):
+
     def query():
-        return supabase.table("bans").update({
+        request = supabase.table("bans").update({
             "active": False
         }).eq(
             "guild_id", str(guild_id)
@@ -228,7 +296,12 @@ async def end_ban(guild_id, user_id):
             "user_id", str(user_id)
         ).eq(
             "active", True
-        ).execute().data
+        )
+
+        if ban_id is not None:
+            request = request.eq("id", ban_id)
+
+        return request.execute().data
 
     return await run_query(query)
 
@@ -238,8 +311,13 @@ async def end_ban(guild_id, user_id):
 # =====================================
 
 async def add_modlog(
-    guild_id, moderator_id, target_user_id, action, reason=None
+    guild_id,
+    moderator_id,
+    target_user_id,
+    action,
+    reason=None
 ):
+
     def query():
         return supabase.table("moderation_logs").insert({
             "guild_id": str(guild_id),
@@ -253,6 +331,7 @@ async def add_modlog(
 
 
 async def get_modlogs(guild_id, limit=20):
+
     def query():
         safe_limit = max(1, min(int(limit), 100))
 
@@ -272,6 +351,7 @@ async def get_modlogs(guild_id, limit=20):
 # =====================================
 
 async def get_role_levels(guild_id):
+
     def query():
         return supabase.table("role_levels").select(
             "role_id, access_level"
@@ -288,6 +368,7 @@ async def get_role_levels(guild_id):
 
 
 async def set_role_level(guild_id, role_id, level):
+
     level = int(level)
 
     if not 1 <= level <= 10:
@@ -312,8 +393,7 @@ async def set_role_level(guild_id, role_id, level):
             "[ROLE LEVEL SAVE SUCCESS] "
             f"guild_id={guild_id}, "
             f"role_id={role_id}, "
-            f"access_level={level}, "
-            f"result={result}"
+            f"access_level={level}"
         )
 
         return result
@@ -324,6 +404,7 @@ async def set_role_level(guild_id, role_id, level):
 
 
 async def remove_role_level(guild_id, role_id):
+
     def query():
         return supabase.table("role_levels").delete().eq(
             "guild_id", str(guild_id)
@@ -339,6 +420,7 @@ async def remove_role_level(guild_id, role_id):
 # =====================================
 
 async def get_command_levels(guild_id):
+
     def query():
         return supabase.table("command_levels").select(
             "command_name, required_level"
@@ -355,6 +437,7 @@ async def get_command_levels(guild_id):
 
 
 async def set_command_level(guild_id, command_name, level):
+
     level = int(level)
 
     if not 1 <= level <= 10:
@@ -375,6 +458,7 @@ async def set_command_level(guild_id, command_name, level):
 # =====================================
 
 async def get_guild_settings(guild_id):
+
     def query():
         return supabase.table("guild_settings").select(
             "settings"
@@ -391,6 +475,7 @@ async def get_guild_settings(guild_id):
 
 
 async def update_guild_settings(guild_id, settings):
+
     if not isinstance(settings, dict):
         raise TypeError("Настройки должны быть словарём.")
 
@@ -401,7 +486,7 @@ async def update_guild_settings(guild_id, settings):
         return supabase.table("guild_settings").upsert({
             "guild_id": str(guild_id),
             "settings": current
-        }).execute().data
+        }, on_conflict="guild_id").execute().data
 
     await run_query(query)
 
@@ -409,29 +494,70 @@ async def update_guild_settings(guild_id, settings):
 
 
 # =====================================
+# MUTE MODE SETTINGS
+# =====================================
+
+VALID_MUTE_MODES = {
+    "timeout",
+    "role"
+}
+
+
+async def get_mute_mode(guild_id):
+
+    settings = await get_guild_settings(guild_id)
+
+    mode = settings.get("mute_mode", "timeout")
+
+    if mode not in VALID_MUTE_MODES:
+        return "timeout"
+
+    return mode
+
+
+async def set_mute_mode(guild_id, mode):
+
+    mode = str(mode).lower().strip()
+
+    if mode not in VALID_MUTE_MODES:
+        raise ValueError(
+            "Режим должен быть timeout или role."
+        )
+
+    return await update_guild_settings(guild_id, {
+        "mute_mode": mode
+    })
+
+
+# =====================================
 # MUTE ROLE SETTINGS
 # =====================================
 
 async def get_mute_role(guild_id):
+
     settings = await get_guild_settings(guild_id)
+
     return settings.get("mute_role_id")
 
 
 async def set_mute_role(guild_id, role_id):
+
     return await update_guild_settings(guild_id, {
         "mute_role_id": str(role_id)
     })
 
 
 async def remove_mute_role(guild_id):
+
     settings = await get_guild_settings(guild_id)
+
     settings.pop("mute_role_id", None)
 
     def query():
         return supabase.table("guild_settings").upsert({
             "guild_id": str(guild_id),
             "settings": settings
-        }).execute().data
+        }, on_conflict="guild_id").execute().data
 
     await run_query(query)
 
